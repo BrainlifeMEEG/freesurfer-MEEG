@@ -74,8 +74,8 @@ You need Singularity/Apptainer, which pulls the image `brainlifemeeg/mne-freesur
 1. Clone the App with its `brainlife_utils` submodule:
 
    ```bash
-   git clone --recurse-submodules --branch v1.0 https://github.com/BrainlifeMEEG/app-freesurfer-MEEG.git
-   cd app-freesurfer-MEEG
+   git clone --recurse-submodules --branch v1.0 https://github.com/BrainlifeMEEG/freesurfer-MEEG.git
+   cd freesurfer-MEEG
    ```
 
 2. Create a `config.json` with the input path and the parameters:

@@ -1,4 +1,4 @@
-"""End-to-end tests for app-freesurfer-MEEG, using a stub recon-all and synthetic data only."""
+"""End-to-end tests for freesurfer-MEEG, using a stub recon-all and synthetic data only."""
 
 import json
 import os
