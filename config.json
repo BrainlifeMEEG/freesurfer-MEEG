@@ -1,5 +1,5 @@
 {
-    "t1": "/path/to/sub-01_T1w.nii.gz",
+    "t1": ["/path/to/sub-01_run-01_T1w.nii.gz", "/path/to/sub-01_run-02_T1w.nii.gz"],
     "hires": false,
     "notal_check": false,
     "cw256": false,

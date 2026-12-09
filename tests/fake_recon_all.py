@@ -4,9 +4,10 @@ It builds a tiny synthetic FreeSurfer subject (a 64 mm cube volume and two
 icosahedral "surfaces") and records how it was called. Behaviour is chosen with
 the FAKE_RECONALL_MODE environment variable:
 
-    ok          write the subject directory and finish without error (default)
-    fail        stop with exit code 1 after a Talairach failure message
-    incomplete  exit 0 but write only part of the subject directory
+    ok              write the subject directory and finish without error (default)
+    fail            stop with exit code 1 after a Talairach failure message
+    fail_motioncor  stop with exit code 1 while registering and averaging the inputs
+    incomplete      exit 0 but write only part of the subject directory
 """
 
 import json
@@ -34,12 +35,22 @@ if any(name.startswith('IsRunning') for name in os.listdir(scripts)):
     print('ERROR: it appears that recon-all is already running')
     sys.exit(1)
 
-# The "orig" volume is what marks a subject as importable / resumable.
+# Like recon-all, import every "-i" volume as mri/orig/001.mgz, 002.mgz, ... (a resumed run has
+# no -i and keeps what is already there). The "orig" volumes mark a subject as importable / resumable.
 volume = nib.freesurfer.MGHImage(
     np.ones((64, 64, 64), dtype=np.uint8) * 100,
     np.array([[-1, 0, 0, 32], [0, 0, 1, -32], [0, -1, 0, 32], [0, 0, 0, 1]], float))
-nib.save(volume, os.path.join(sdir, 'mri', 'orig', '001.mgz'))
+inputs = [args[i + 1] for i, a in enumerate(args) if a == '-i']
+for path in inputs:
+    if not os.path.isfile(path):
+        print(f'ERROR: cannot find input volume {path}')
+        sys.exit(1)
+for n, _ in enumerate(inputs or [None], start=1):
+    nib.save(volume, os.path.join(sdir, 'mri', 'orig', f'{n:03d}.mgz'))
 print('#@# MotionCor')
+if mode == 'fail_motioncor':
+    print('ERROR: mri_robust_template failed')
+    sys.exit(1)
 
 if mode == 'fail':
     print('#@# Talairach')

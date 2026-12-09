@@ -1,12 +1,16 @@
 """
 FreeSurfer recon-all for M/EEG head modelling.
 
-Runs FreeSurfer's cortical reconstruction (recon-all) on one T1-weighted MRI and
-checks that the result contains everything the MNE source-modelling apps need
-(BEM, coregistration, source space, forward model, label time courses).
+Runs FreeSurfer's cortical reconstruction (recon-all) on one or more T1-weighted
+MRI volumes and checks that the result contains everything the MNE
+source-modelling apps need (BEM, coregistration, source space, forward model,
+label time courses). Several volumes (e.g. repeated runs of the same sequence)
+are passed to recon-all as repeated -i options, which registers (motion
+correction) and averages them into a single subject.
 
 Inputs:
-    - t1: Path to a T1-weighted NIfTI (or MGZ) volume
+    - t1: Path to a T1-weighted NIfTI (or MGZ) volume, or a list of paths to
+      several volumes (any number, all averaged into one subject)
     - hires: Pass -hires to recon-all (sub-millimetre surfaces; much slower)
     - notal_check: Pass -notal-check (skip the Talairach alignment failure check)
     - cw256: Pass -cw256 (for volumes with a field of view larger than 256 mm)
@@ -30,6 +34,7 @@ Outputs:
 import sys
 import os
 import re
+import glob
 import html
 import shutil
 import subprocess
@@ -129,26 +134,41 @@ hires = _config_bool('hires')
 notal_check = _config_bool('notal_check')
 cw256 = _config_bool('cw256')
 
-t1 = config['t1']
-if not isinstance(t1, str) or not t1.strip():
-    _fail(f"Config parameter 't1' must be the path to a T1-weighted image (got {t1!r}).")
-t1 = os.path.abspath(t1)
-if not os.path.isfile(t1):
-    _fail(f"T1 image not found: {t1}")
-if not re.search(r'\.(nii|nii\.gz|mgz|mgh)$', t1, re.IGNORECASE):
-    _fail(f"T1 image must be a .nii, .nii.gz, .mgz or .mgh file (got {os.path.basename(t1)}).")
+# 't1' is one path, or a list of paths when several T1-weighted volumes are given
+# (brainlife.io passes a list for its multi-file input).
+t1_value = config['t1']
+if isinstance(t1_value, str):
+    t1_value = [t1_value]
+if (not isinstance(t1_value, list) or not t1_value
+        or not all(isinstance(p, str) and p.strip() for p in t1_value)):
+    _fail("Config parameter 't1' must be the path to a T1-weighted image, or a non-empty list "
+          f"of such paths (got {config['t1']!r}).")
+t1_paths = [os.path.abspath(p) for p in t1_value]
+if len({os.path.realpath(p) for p in t1_paths}) != len(t1_paths):
+    _fail("Config parameter 't1' lists the same T1 image more than once.")
 
-try:
-    t1_header = nib.load(t1).header   # reads the header only, not the voxel data
-    t1_shape = tuple(int(s) for s in t1_header.get_data_shape())
-    t1_zooms = tuple(float(z) for z in t1_header.get_zooms()[:3])
-except Exception as exc:
-    _fail(f"Could not read the T1 image {os.path.basename(t1)}: {exc}")
-if len(t1_shape) == 4 and t1_shape[3] == 1:
-    t1_shape = t1_shape[:3]
-if len(t1_shape) != 3 or len(t1_zooms) != 3:
-    _fail(f"The T1 image must be a single 3D volume (got shape {t1_shape}).")
-t1_fov = tuple(s * z for s, z in zip(t1_shape, t1_zooms))
+t1_images = []   # one dict per input volume: path, name, shape, zooms, fov
+for t1 in t1_paths:
+    name = os.path.basename(t1)
+    if not os.path.isfile(t1):
+        _fail(f"T1 image not found: {t1}")
+    if not re.search(r'\.(nii|nii\.gz|mgz|mgh)$', t1, re.IGNORECASE):
+        _fail(f"T1 image must be a .nii, .nii.gz, .mgz or .mgh file (got {name}).")
+    try:
+        header = nib.load(t1).header   # reads the header only, not the voxel data
+        shape = tuple(int(s) for s in header.get_data_shape())
+        zooms = tuple(float(z) for z in header.get_zooms()[:3])
+    except Exception as exc:
+        _fail(f"Could not read the T1 image {name}: {exc}")
+    if len(shape) == 4 and shape[3] == 1:
+        shape = shape[:3]
+    if len(shape) != 3 or len(zooms) != 3:
+        _fail(f"The T1 image {name} must be a single 3D volume (got shape {shape}).")
+    t1_images.append({'path': t1, 'name': name, 'shape': shape, 'zooms': zooms,
+                      'fov': tuple(s * z for s, z in zip(shape, zooms))})
+n_t1 = len(t1_images)
+min_zoom = min(min(img['zooms']) for img in t1_images)
+max_fov = max(max(img['fov']) for img in t1_images)
 
 n_threads = config.get('n_threads')
 available_cpus = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else (os.cpu_count() or 1)
@@ -177,25 +197,44 @@ if expert is not None:
               f"characters (; & | ` $ < > ( ) {{ }} \\). Offending line: {unsafe[0]!r}")
 
 # --- Summarise the input and warn about likely problems ------------------------
-add_info_to_product(
-    product_items,
-    f"T1 {os.path.basename(t1)}: matrix {' x '.join(map(str, t1_shape))}, "
-    f"voxel size {' x '.join(f'{z:.2f}' for z in t1_zooms)} mm, "
-    f"field of view {' x '.join(f'{f:.0f}' for f in t1_fov)} mm.", 'info')
-if min(t1_zooms) < 0.95 and not hires:
+def _geometry(img):
+    return (f"matrix {' x '.join(map(str, img['shape']))}, "
+            f"voxel size {' x '.join(f'{z:.2f}' for z in img['zooms'])} mm, "
+            f"field of view {' x '.join(f'{f:.0f}' for f in img['fov'])} mm")
+
+
+for index, img in enumerate(t1_images, start=1):
+    label = f"T1 {img['name']}" if n_t1 == 1 else f"T1 {index} of {n_t1} ({img['name']})"
+    add_info_to_product(product_items, f"{label}: {_geometry(img)}.", 'info')
+if n_t1 > 1:
+    add_info_to_product(
+        product_items,
+        f"{n_t1} T1 volumes given: recon-all registers them to each other (motion correction) "
+        "and averages them into one subject.", 'info')
+    first = t1_images[0]
+    differing = [img['name'] for img in t1_images[1:]
+                 if img['shape'] != first['shape']
+                 or any(abs(a - b) > 0.05 for a, b in zip(img['zooms'], first['zooms']))]
+    if differing:
+        add_info_to_product(
+            product_items,
+            f"The T1 volumes do not share the same matrix size and voxel size as {first['name']} "
+            f"({', '.join(differing)}). They should be repeated acquisitions of the same sequence; "
+            "if recon-all stops during MotionCor, check this first.", 'warning')
+if min_zoom < 0.95 and not hires:
     add_info_to_product(
         product_items,
         "The T1 has voxels finer than 1 mm: recon-all resamples it to 1 mm, which is plenty "
         "for M/EEG head models. Set 'hires' only if you need sub-millimetre surfaces "
         "(it makes recon-all much slower).", 'info')
-if hires and min(t1_zooms) >= 1.0:
+if hires and min_zoom >= 1.0:
     add_info_to_product(
         product_items,
         "'hires' is set but the T1 voxels are 1 mm or larger; it only slows recon-all down.", 'warning')
-if max(t1_fov) > 256 and not cw256:
+if max_fov > 256 and not cw256:
     add_info_to_product(
         product_items,
-        f"The T1 field of view ({max(t1_fov):.0f} mm) exceeds 256 mm. If recon-all stops while "
+        f"The T1 field of view ({max_fov:.0f} mm) exceeds 256 mm. If recon-all stops while "
         "conforming the volume, rerun with 'cw256' set.", 'warning')
 if n_threads > available_cpus:
     add_info_to_product(
@@ -235,12 +274,21 @@ except OSError:
     fs_version = 'unknown'
 
 # --- Run recon-all ---------------------------------------------------------------
+# recon-all imports every -i volume first, as mri/orig/001.mgz, 002.mgz, ... A previous
+# attempt can only be resumed (without -i) when all the inputs were imported; if it was
+# killed during the import, or used another number of volumes, start over.
+n_imported = len(glob.glob(os.path.join(SUBJECT_DIR, 'mri', 'orig', '[0-9][0-9][0-9].mgz')))
 if os.path.isfile(DONE_PATH):
     run_mode = 'complete'
-elif os.path.isfile(os.path.join(SUBJECT_DIR, 'mri', 'orig', '001.mgz')):
+elif n_imported == n_t1:
     run_mode = 'resume'
 else:
     run_mode = 'fresh'
+    if n_imported:
+        add_info_to_product(
+            product_items,
+            f"Found {n_imported} imported volume(s) in out_dir/output but {n_t1} T1 input(s) are "
+            "given: starting recon-all again from the inputs.", 'info')
     shutil.rmtree(SUBJECT_DIR, ignore_errors=True)   # leftovers of an interrupted import
 
 command = None
@@ -251,7 +299,8 @@ if run_mode == 'complete':
 else:
     command = ['recon-all', '-s', SUBJECT]
     if run_mode == 'fresh':
-        command += ['-i', t1]
+        for img in t1_images:   # one -i per volume, in the order given
+            command += ['-i', img['path']]
     else:
         # A previous attempt in this working directory was interrupted: continue it.
         # recon-all refuses to start while its IsRunning.* lock files exist.
@@ -302,6 +351,10 @@ else:
         if 'fov' in blob and not cw256:
             errors.append("recon-all mentioned the field of view; for volumes larger than 256 mm "
                           "try 'cw256'.")
+        if n_t1 > 1 and last_step and 'motioncor' in last_step.lower():
+            errors.append(f"recon-all stopped while registering and averaging the {n_t1} T1 volumes "
+                          "(MotionCor). Check that they are repeated acquisitions of the same "
+                          "sequence with the same matrix and voxel size, or run them one at a time.")
         errors.append("Last recon-all output:\n" + '\n'.join(list(output_tail)[-15:]))
         _fail(*errors)
 
@@ -355,11 +408,10 @@ for orientation, figure_path in qc_figures:
 # --- Report ------------------------------------------------------------------------
 try:
     report = mne.Report(title='FreeSurfer recon-all', verbose=False)
-    rows = [('Input T1', os.path.basename(t1)),
-            ('Matrix / voxel size / field of view',
-             f"{' x '.join(map(str, t1_shape))} / {' x '.join(f'{z:.2f}' for z in t1_zooms)} mm / "
-             f"{' x '.join(f'{f:.0f}' for f in t1_fov)} mm"),
-            ('hires / notal_check / cw256', f"{hires} / {notal_check} / {cw256}"),
+    rows = [('Input T1' if n_t1 == 1 else f'Input T1 {index} of {n_t1}',
+             f"{img['name']}: {_geometry(img)}")
+            for index, img in enumerate(t1_images, start=1)]
+    rows += [('hires / notal_check / cw256', f"{hires} / {notal_check} / {cw256}"),
             ('Threads', str(n_threads)),
             ('FreeSurfer', fs_version),
             ('recon-all', f"finished in {_duration(elapsed)}" if command is not None else 'already finished'),

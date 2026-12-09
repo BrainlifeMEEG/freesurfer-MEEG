@@ -40,6 +40,17 @@ def t1(tmp_path):
     return str(path)
 
 
+@pytest.fixture
+def t1_runs(tmp_path):
+    """Three repeated T1 acquisitions of the same sequence."""
+    paths = []
+    for run in (1, 2, 3):
+        path = tmp_path / f'sub-01_run-{run:02d}_T1w.nii.gz'
+        nib.save(nib.Nifti1Image(np.zeros((16, 16, 16), dtype=np.float32), np.eye(4)), str(path))
+        paths.append(str(path))
+    return paths
+
+
 def run_app(tmp_path, cfg, env):
     (tmp_path / 'config.json').write_text(json.dumps(cfg))
     proc = subprocess.run([sys.executable, os.path.join(APP_DIR, 'main.py')],
@@ -174,9 +185,16 @@ def test_missing_recon_all_is_an_error(tmp_path, env, t1):
     ({'t1': '@t1', 'n_threads': 0}, "'n_threads' must be between 1 and 256"),
     ({'t1': '@t1', 'expert': 'mris_inflate -n 15; rm -rf /'}, 'without shell characters'),
     ({'t1': '@t1', 'expert': 12}, "'expert' must be text"),
+    ({'t1': []}, "non-empty list"),
+    ({'t1': ['@t1', 3]}, "non-empty list"),
+    ({'t1': ['@t1', '']}, "non-empty list"),
+    ({'t1': 5}, "non-empty list"),
+    ({'t1': ['@t1', '@t1']}, 'more than once'),
+    ({'t1': ['@t1', 'does/not/exist.nii.gz']}, 'T1 image not found'),
 ])
 def test_invalid_config_is_a_clean_error(tmp_path, env, t1, cfg, expected):
-    cfg = {k: (t1 if v == '@t1' else v) for k, v in cfg.items()}
+    cfg = {k: ([t1 if x == '@t1' else x for x in v] if isinstance(v, list) else (t1 if v == '@t1' else v))
+           for k, v in cfg.items()}
     proc, _, msgs = run_app(tmp_path, cfg, env)
     assert proc.returncode == 1
     assert 'Traceback' not in proc.stderr
@@ -203,3 +221,105 @@ def test_resolution_and_fov_advice(tmp_path, env):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert any('finer than 1 mm' in m for m in messages(msgs, 'info'))
     assert any('exceeds 256 mm' in m and 'cw256' in m for m in messages(msgs, 'warning'))
+
+
+# --- several T1 volumes (repeated runs averaged by recon-all) --------------------------
+
+def test_several_t1_volumes_are_all_passed_in_order(tmp_path, env, t1_runs):
+    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not messages(msgs, 'error')
+    args = calls(tmp_path)[0]['args']
+    assert args[:2] == ['-s', 'output']
+    assert [args[i + 1] for i, a in enumerate(args) if a == '-i'] == t1_runs
+    assert args.count('-i') == 3 and '-all' in args
+    imported = sorted(p.name for p in (tmp_path / 'out_dir' / 'output' / 'mri' / 'orig').glob('*.mgz'))
+    assert imported == ['001.mgz', '002.mgz', '003.mgz']
+    info = messages(msgs, 'info')
+    assert any('3 T1 volumes given' in m and 'averages' in m for m in info)
+    assert all(any(f'T1 {i} of 3 ({os.path.basename(p)})' in m for m in info)
+               for i, p in enumerate(t1_runs, start=1))
+    assert not messages(msgs, 'warning'), messages(msgs, 'warning')
+    report = (tmp_path / 'out_report' / 'report.html').read_text()
+    assert all(os.path.basename(p) in report for p in t1_runs)
+
+
+def test_any_number_of_volumes_is_accepted(tmp_path, env, t1_runs):
+    proc, _, _ = run_app(tmp_path, {'t1': t1_runs[:2]}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert calls(tmp_path)[0]['args'].count('-i') == 2
+
+
+def test_list_with_one_path_equals_a_single_path(tmp_path, env, t1):
+    proc, _, msgs = run_app(tmp_path, {'t1': [t1]}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert calls(tmp_path)[0]['args'][:4] == ['-s', 'output', '-i', t1]
+    assert not any('volumes given' in m for m in messages(msgs, 'info'))
+    assert any(m.startswith('T1 sub-01_T1w.nii.gz:') for m in messages(msgs, 'info'))
+
+
+def _orig_volumes(tmp_path, n):
+    orig = tmp_path / 'out_dir' / 'output' / 'mri' / 'orig'
+    orig.mkdir(parents=True)
+    for i in range(1, n + 1):
+        (orig / f'{i:03d}.mgz').write_bytes(b'x')
+
+
+def test_resume_needs_every_volume_imported(tmp_path, env, t1_runs):
+    # Killed during the import: only 1 of the 3 volumes is in mri/orig, so a resume would lose
+    # two runs. The run must start over from all the inputs instead.
+    _orig_volumes(tmp_path, 1)
+    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert any('Found 1 imported volume(s)' in m and '3 T1 input(s)' in m for m in messages(msgs, 'info'))
+    args = calls(tmp_path)[0]['args']
+    assert args.count('-i') == 3
+    assert len(list((tmp_path / 'out_dir' / 'output' / 'mri' / 'orig').glob('*.mgz'))) == 3
+
+
+def test_interrupted_run_with_all_volumes_imported_is_resumed(tmp_path, env, t1_runs):
+    _orig_volumes(tmp_path, 3)
+    scripts = tmp_path / 'out_dir' / 'output' / 'scripts'
+    scripts.mkdir(parents=True)
+    (scripts / 'IsRunning.lh+rh').write_text('left by a killed job')
+    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert any('resuming' in m for m in messages(msgs, 'info'))
+    assert '-i' not in calls(tmp_path)[0]['args']
+
+
+def test_volumes_with_different_geometry_are_flagged(tmp_path, env, t1_runs):
+    odd = tmp_path / 'odd.nii.gz'
+    nib.save(nib.Nifti1Image(np.zeros((16, 16, 20), dtype=np.float32), np.eye(4)), str(odd))
+    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs[:2] + [str(odd)]}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (warning,) = messages(msgs, 'warning')
+    assert 'odd.nii.gz' in warning and 'sub-01_run-02_T1w' not in warning and 'MotionCor' in warning
+
+
+def test_resolution_advice_uses_the_whole_set(tmp_path, env, t1):
+    wide = tmp_path / 'wide.nii.gz'
+    nib.save(nib.Nifti1Image(np.zeros((8, 8, 8), dtype=np.float32), np.diag([0.8, 0.8, 40.0, 1])), str(wide))
+    proc, _, msgs = run_app(tmp_path, {'t1': [t1, str(wide)]}, env)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert any('finer than 1 mm' in m for m in messages(msgs, 'info'))
+    assert any('exceeds 256 mm' in m for m in messages(msgs, 'warning'))
+
+
+def test_motioncor_failure_with_several_volumes_has_a_hint(tmp_path, env, t1_runs):
+    env['FAKE_RECONALL_MODE'] = 'fail_motioncor'
+    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs}, env)
+    assert proc.returncode == 1
+    assert 'Traceback' not in proc.stderr
+    errors = messages(msgs, 'error')
+    assert any('exit code 1' in m and '#@# MotionCor' in m for m in errors)
+    assert any('averaging the 3 T1 volumes' in m and 'same sequence' in m for m in errors)
+
+
+def test_motioncor_failure_with_one_volume_has_no_averaging_hint(tmp_path, env, t1):
+    env['FAKE_RECONALL_MODE'] = 'fail_motioncor'
+    proc, _, msgs = run_app(tmp_path, {'t1': t1}, env)
+    assert proc.returncode == 1
+    errors = messages(msgs, 'error')
+    assert any('exit code 1' in m and '#@# MotionCor' in m for m in errors)
+    assert not any('averaging' in m for m in errors)

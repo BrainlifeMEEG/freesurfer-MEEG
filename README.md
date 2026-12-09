@@ -1,7 +1,7 @@
 <h1 align="center">FreeSurfer recon-all for M/EEG Head Models</h1>
 
 <p align="center">
-  Runs FreeSurfer recon-all on a T1-weighted MRI to produce the cortical surfaces and segmentations that MEG/EEG source modelling is built on.
+  Runs FreeSurfer recon-all on one or more T1-weighted MRI volumes to produce the cortical surfaces and segmentations that MEG/EEG source modelling is built on.
 </p>
 
 <p align="center">
@@ -14,9 +14,9 @@
 
 <!-- brainlife-app:begin (generated from the App manifest; edit the manifest, not this block) -->
 
-> **Runs FreeSurfer recon-all on a T1-weighted MRI to produce the cortical surfaces and segmentations that MEG/EEG source modelling is built on.**
+> **Runs FreeSurfer recon-all on one or more T1-weighted MRI volumes to produce the cortical surfaces and segmentations that MEG/EEG source modelling is built on.**
 
-Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`) on one T1-weighted MRI and produces the FreeSurfer subject directory, always named `output`, that MNE-Python source modelling reads: skull-stripped brain, white, pial, inflated and spherical surfaces, the automatic subcortical segmentation (`aseg`) and the Desikan-Killiany cortical parcellation (`aparc`). The app validates the input and the configuration before the long run starts, resumes an interrupted run found in its working directory, checks afterwards that every file the downstream MNE apps read is present, and draws the white and pial surfaces over the T1 with `mne.viz.plot_bem` so a bad reconstruction is visible at a glance. It also writes an MNE Report and a `product.json` (input summary, warnings, timing, figures). Use it first in the source-modelling chain, before `make-bem` and `coreg`; it needs a T1-weighted volume and a FreeSurfer license provided by the compute resource, and a run takes several hours.
+Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`) on one T1-weighted MRI, or on several repeated acquisitions that `recon-all` registers to each other and averages into a single subject, and produces the FreeSurfer subject directory, always named `output`, that MNE-Python source modelling reads: skull-stripped brain, white, pial, inflated and spherical surfaces, the automatic subcortical segmentation (`aseg`) and the Desikan-Killiany cortical parcellation (`aparc`). The app validates the input and the configuration before the long run starts, resumes an interrupted run found in its working directory, checks afterwards that every file the downstream MNE apps read is present, and draws the white and pial surfaces over the T1 with `mne.viz.plot_bem` so a bad reconstruction is visible at a glance. It also writes an MNE Report and a `product.json` (input summary, warnings, timing, figures). Use it first in the source-modelling chain, before `make-bem` and `coreg`; it needs at least one T1-weighted volume and a FreeSurfer license provided by the compute resource, and a run takes several hours.
 
 | | |
 |---|---|
@@ -31,7 +31,7 @@ Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`)
 
 | Input | Datatype | Required | Description |
 |---|---|---|---|
-| `t1` | `neuro/anat/t1w` | yes | T1-weighted anatomical MRI, one 3D volume (`.nii.gz` on brainlife.io; `.nii`, `.mgz` and `.mgh` also work locally). |
+| `t1` | `neuro/anat/t1w` | yes | One or more T1-weighted anatomical MRI volumes, each a 3D file (`.nii.gz` on brainlife.io; `.nii`, `.mgz` and `.mgh` also work locally). With several volumes (any number, for example repeated runs of the same sequence) `recon-all` registers and averages them into one subject. |
 
 #### Outputs
 
@@ -61,7 +61,7 @@ Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`)
 ### On brainlife.io
 
 1. Open the App at [brainlife.io/app/6b0fff2621afaf055e019969](https://brainlife.io/app/6b0fff2621afaf055e019969).
-2. Select the input `t1`: a `neuro/anat/t1w` dataset from your project.
+2. Select the input `t1`: one or more `neuro/anat/t1w` datasets from your project. To build the head model from repeated runs of the same T1-weighted sequence, select them all; `recon-all` registers and averages them into one subject.
 3. Keep the defaults, unless the notes under Configuration Parameters apply to your image (`hires`, `notal_check`, `cw256`).
 4. Press **Execute**. `recon-all` takes several hours; follow it in the task log, where the `#@#` lines name the step being run.
 5. The FreeSurfer subject directory (`out_dir/output`, datatype `neuro/freesurfer`), the three figures and the HTML report (`report.html`) are saved to your project. Open the figures and check that the green contours follow the grey/white and pial boundaries.
@@ -78,12 +78,12 @@ You need Singularity/Apptainer, which pulls the image `brainlifemeeg/mne-freesur
    cd freesurfer-MEEG
    ```
 
-2. Create a `config.json` with the input path and the parameters:
+2. Create a `config.json` with the input path (a list for several volumes, or a single path string for one) and the parameters:
 
    ```bash
    cat > config.json <<'EOF'
    {
-       "t1": "/path/to/sub-01_T1w.nii.gz",
+       "t1": ["/path/to/sub-01_run-01_T1w.nii.gz", "/path/to/sub-01_run-02_T1w.nii.gz"],
        "hires": false,
        "notal_check": false,
        "cw256": false,
@@ -109,7 +109,7 @@ You need Singularity/Apptainer, which pulls the image `brainlifemeeg/mne-freesur
 
 ## Configuration Parameters
 
-The input path is the config key `t1` (a T1-weighted image: `.nii`, `.nii.gz`, `.mgz` or `.mgh`); a missing or blank `t1` stops the App with an error message in `product.json`. The other keys are optional: an absent key takes the default below, and `load_config()` converts blank strings to `None` before use. The `config.json` shipped with the App holds example values, not defaults. The booleans also accept the strings `"true"` and `"false"`; a blank value means `false`.
+The input is the config key `t1`: the path of a T1-weighted image (`.nii`, `.nii.gz`, `.mgz` or `.mgh`), or a list of such paths, which is what brainlife.io writes when several datasets are selected. Every file must be a single 3D volume; a missing, blank or empty `t1`, a file that cannot be read, or the same file listed twice stops the App with an error message in `product.json`. The other keys are optional: an absent key takes the default below, and `load_config()` converts blank strings to `None` before use. The `config.json` shipped with the App holds example values, not defaults. The booleans also accept the strings `"true"` and `"false"`; a blank value means `false`.
 
 | key | type | default | description |
 |---|---|---|---|
@@ -133,7 +133,8 @@ python3 -m pytest tests
 - **Resources** requested by `main`: 8 CPUs, 16 GB of memory, 24 h. `recon-all` needs roughly 10 GB with several threads; a run killed for lack of memory is reported as such.
 - **Run time**: on 8 CPUs, `recon-all` took between 2 h 40 min and 3 h in tests on 1 mm T1-weighted images. The first run on a compute resource also downloads the 8 GB image, which can add up to an hour.
 - **FreeSurfer license**: `main` copies the license from the compute resource (`FS_LICENSE` file or `FREESURFER_LICENSE` text) into the job, binds it into the container, and deletes the copy at the end. Job tracing is switched off while it is handled so the license text never appears in the log.
-- **Resuming**: if the working directory already holds an unfinished `out_dir/output` (an interrupted run), `recon-all` continues from where it stopped (leftover `IsRunning.*` lock files are removed first). If the run had already finished, `recon-all` is skipped and only the checks and figures are redone. A job killed by its time limit normally restarts in a fresh directory.
+- **Several T1 volumes**: each path becomes one `-i` option of `recon-all`, in the order given. FreeSurfer imports them as `mri/orig/001.mgz`, `002.mgz`, ..., then registers them to each other (motion correction) and averages them into a single volume, so the head model comes from all the runs together. They should be repeated acquisitions of the same sequence; the app warns when their matrix size or voxel size differ. The `hires` and `cw256` advice is based on the smallest voxel and the largest field of view in the set.
+- **Resuming**: if the working directory already holds an unfinished `out_dir/output` (an interrupted run) in which every T1 volume was imported, `recon-all` continues from where it stopped (leftover `IsRunning.*` lock files are removed first); if the import itself was interrupted, or the number of inputs differs, it starts again from the inputs. If the run had already finished, `recon-all` is skipped and only the checks and figures are redone. A job killed by its time limit normally restarts in a fresh directory.
 - **Checks after the run**: `recon-all` must report "finished without error", and `mri/{orig,T1,brain,brainmask,aseg,aparc+aseg}.mgz`, `mri/transforms/talairach.xfm`, `surf/{lh,rh}.{white,pial,inflated,sphere,sphere.reg}` and `label/{lh,rh}.aparc.annot` must exist and be non-empty; `surf/{lh,rh}.white` and `mri/T1.mgz` are also read back. A missing file ends the app with an error in `product.json`.
 - **Failures**: the error in `product.json` gives the exit code, the `recon-all` step that was running, hints for the usual causes (memory, Talairach check, license, field of view) and the last lines of output.
 - **Figures**: `mne.viz.plot_bem` draws the white and pial surfaces on 12 evenly spaced slices per orientation. They are embedded in `product.json` up to a size limit; all of them are always in `out_figs/` and `out_report/report.html`.
@@ -141,7 +142,7 @@ python3 -m pytest tests
 
 ## Limitations
 
-- One T1-weighted image per run. Additional T2/FLAIR images (`-T2pial`) and multiple T1 averaging are not exposed.
+- Only T1-weighted volumes are accepted. Additional T2/FLAIR images (`-T2pial`) are not exposed, and the volumes are always averaged into one subject: it does not run one reconstruction per volume.
 - The hippocampal-subfield, thalamic-nuclei and brainstem segmentations, and `qatools`, are not available: they need the MATLAB Runtime, which is not part of the lean FreeSurfer image.
 - Only the Desikan-Killiany parcellation is guaranteed here; others (`aparc.a2009s`, DKT) are produced by `recon-all` but not checked.
 - The surfaces come from an automatic pipeline. Inspect them (figures and report) before building a head model, especially for images with poor contrast, strong bias fields or neck/shoulder signal.
