@@ -10,7 +10,8 @@ correction) and averages them into a single subject.
 
 Inputs:
     - t1: Path to a T1-weighted NIfTI (or MGZ) volume, or a list of paths to
-      several volumes (any number, all averaged into one subject)
+      several volumes (any number, all averaged into one subject; they must
+      share one matrix size and voxel size, otherwise the app stops with an error)
     - hires: Pass -hires to recon-all (sub-millimetre surfaces; much slower)
     - notal_check: Pass -notal-check (skip the Talairach alignment failure check)
     - cw256: Pass -cw256 (for volumes with a field of view larger than 256 mm)
@@ -199,7 +200,7 @@ if expert is not None:
 # --- Summarise the input and warn about likely problems ------------------------
 def _geometry(img):
     return (f"matrix {' x '.join(map(str, img['shape']))}, "
-            f"voxel size {' x '.join(f'{z:.2f}' for z in img['zooms'])} mm, "
+            f"voxel size {' x '.join(f'{round(z, 3):g}' for z in img['zooms'])} mm, "
             f"field of view {' x '.join(f'{f:.0f}' for f in img['fov'])} mm")
 
 
@@ -207,20 +208,23 @@ for index, img in enumerate(t1_images, start=1):
     label = f"T1 {img['name']}" if n_t1 == 1 else f"T1 {index} of {n_t1} ({img['name']})"
     add_info_to_product(product_items, f"{label}: {_geometry(img)}.", 'info')
 if n_t1 > 1:
+    # recon-all can only average volumes on one grid: its MotionCor step (mri_robust_template)
+    # stops with "different voxel sizes" / "mismatched dimensions" otherwise, after the run has
+    # started. The app does not resample or repair input files, so it refuses them up front.
+    first = t1_images[0]
+    if any(img['shape'] != first['shape']
+           or any(abs(a - b) > 1e-3 for a, b in zip(img['zooms'], first['zooms']))
+           for img in t1_images[1:]):
+        _fail("The T1 volumes do not all have the same matrix size and voxel size, so recon-all "
+              "cannot average them: "
+              + "; ".join(f"{img['name']}: {_geometry(img)}" for img in t1_images) + ".",
+              "Nothing was run, and the app does not resample or repair input volumes. Select "
+              "repeated acquisitions of the same sequence, or use one volume. If these were "
+              "acquired with the same protocol, check how they were converted to NIfTI.")
     add_info_to_product(
         product_items,
         f"{n_t1} T1 volumes given: recon-all registers them to each other (motion correction) "
         "and averages them into one subject.", 'info')
-    first = t1_images[0]
-    differing = [img['name'] for img in t1_images[1:]
-                 if img['shape'] != first['shape']
-                 or any(abs(a - b) > 0.05 for a, b in zip(img['zooms'], first['zooms']))]
-    if differing:
-        add_info_to_product(
-            product_items,
-            f"The T1 volumes do not share the same matrix size and voxel size as {first['name']} "
-            f"({', '.join(differing)}). They should be repeated acquisitions of the same sequence; "
-            "if recon-all stops during MotionCor, check this first.", 'warning')
 if min_zoom < 0.95 and not hires:
     add_info_to_product(
         product_items,

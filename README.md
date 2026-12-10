@@ -31,7 +31,7 @@ Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`)
 
 | Input | Datatype | Required | Description |
 |---|---|---|---|
-| `t1` | `neuro/anat/t1w` | yes | One or more T1-weighted anatomical MRI volumes, each a 3D file (`.nii.gz` on brainlife.io; `.nii`, `.mgz` and `.mgh` also work locally). With several volumes (any number, for example repeated runs of the same sequence) `recon-all` registers and averages them into one subject. |
+| `t1` | `neuro/anat/t1w` | yes | One or more T1-weighted anatomical MRI volumes, each a 3D file (`.nii.gz` on brainlife.io; `.nii`, `.mgz` and `.mgh` also work locally). With several volumes (any number, for example repeated runs of the same sequence) `recon-all` registers and averages them into one subject; they must share one matrix size and voxel size, otherwise the app stops with an error before `recon-all` starts. |
 
 #### Outputs
 
@@ -133,7 +133,7 @@ python3 -m pytest tests
 - **Resources** requested by `main`: 8 CPUs, 16 GB of memory, 24 h. `recon-all` needs roughly 10 GB with several threads; a run killed for lack of memory is reported as such.
 - **Run time**: on 8 CPUs, `recon-all` took between 2 h 40 min and 3 h in tests on 1 mm T1-weighted images. The first run on a compute resource also downloads the 8 GB image, which can add up to an hour.
 - **FreeSurfer license**: `main` copies the license from the compute resource (`FS_LICENSE` file or `FREESURFER_LICENSE` text) into the job, binds it into the container, and deletes the copy at the end. Job tracing is switched off while it is handled so the license text never appears in the log.
-- **Several T1 volumes**: each path becomes one `-i` option of `recon-all`, in the order given. FreeSurfer imports them as `mri/orig/001.mgz`, `002.mgz`, ..., then registers them to each other (motion correction) and averages them into a single volume, so the head model comes from all the runs together. They should be repeated acquisitions of the same sequence; the app warns when their matrix size or voxel size differ. The `hires` and `cw256` advice is based on the smallest voxel and the largest field of view in the set.
+- **Several T1 volumes**: each path becomes one `-i` option of `recon-all`, in the order given. FreeSurfer imports them as `mri/orig/001.mgz`, `002.mgz`, ..., then registers them to each other (motion correction) and averages them into a single volume, so the head model comes from all the runs together. They must be repeated acquisitions of the same sequence on one grid: `recon-all` can only average volumes with an identical matrix size and voxel size (its `mri_robust_template` step otherwise stops with "different voxel sizes"). The app checks this before starting and, if the volumes differ, stops with an error in `product.json` that lists each volume's matrix size and voxel size. It does not resample or repair input files; if volumes that should match do not, check how they were converted to NIfTI.
 - **Resuming**: if the working directory already holds an unfinished `out_dir/output` (an interrupted run) in which every T1 volume was imported, `recon-all` continues from where it stopped (leftover `IsRunning.*` lock files are removed first); if the import itself was interrupted, or the number of inputs differs, it starts again from the inputs. If the run had already finished, `recon-all` is skipped and only the checks and figures are redone. A job killed by its time limit normally restarts in a fresh directory.
 - **Checks after the run**: `recon-all` must report "finished without error", and `mri/{orig,T1,brain,brainmask,aseg,aparc+aseg}.mgz`, `mri/transforms/talairach.xfm`, `surf/{lh,rh}.{white,pial,inflated,sphere,sphere.reg}` and `label/{lh,rh}.aparc.annot` must exist and be non-empty; `surf/{lh,rh}.white` and `mri/T1.mgz` are also read back. A missing file ends the app with an error in `product.json`.
 - **Failures**: the error in `product.json` gives the exit code, the `recon-all` step that was running, hints for the usual causes (memory, Talairach check, license, field of view) and the last lines of output.
@@ -142,7 +142,7 @@ python3 -m pytest tests
 
 ## Limitations
 
-- Only T1-weighted volumes are accepted. Additional T2/FLAIR images (`-T2pial`) are not exposed, and the volumes are always averaged into one subject: it does not run one reconstruction per volume.
+- Only T1-weighted volumes are accepted. Additional T2/FLAIR images (`-T2pial`) are not exposed, and the volumes are always averaged into one subject: it does not run one reconstruction per volume, and volumes on different grids are refused rather than resampled.
 - The hippocampal-subfield, thalamic-nuclei and brainstem segmentations, and `qatools`, are not available: they need the MATLAB Runtime, which is not part of the lean FreeSurfer image.
 - Only the Desikan-Killiany parcellation is guaranteed here; others (`aparc.a2009s`, DKT) are produced by `recon-all` but not checked.
 - The surfaces come from an automatic pipeline. Inspect them (figures and report) before building a head model, especially for images with poor contrast, strong bias fields or neck/shoulder signal.

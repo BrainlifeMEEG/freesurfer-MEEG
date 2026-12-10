@@ -288,19 +288,60 @@ def test_interrupted_run_with_all_volumes_imported_is_resumed(tmp_path, env, t1_
     assert '-i' not in calls(tmp_path)[0]['args']
 
 
-def test_volumes_with_different_geometry_are_flagged(tmp_path, env, t1_runs):
-    odd = tmp_path / 'odd.nii.gz'
-    nib.save(nib.Nifti1Image(np.zeros((16, 16, 20), dtype=np.float32), np.eye(4)), str(odd))
-    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs[:2] + [str(odd)]}, env)
+def _volume(tmp_path, name, shape=(16, 16, 16), zooms=(1.0, 1.0, 1.0)):
+    path = tmp_path / name
+    nib.save(nib.Nifti1Image(np.zeros(shape, dtype=np.float32), np.diag([*zooms, 1])), str(path))
+    return str(path)
+
+
+def test_volumes_with_different_voxel_sizes_are_refused(tmp_path, env):
+    # same matrix, different voxel size: the two acquisitions are not on one grid
+    run1 = _volume(tmp_path, 'run1.nii.gz', shape=(12, 16, 16), zooms=(0.9, 0.875, 0.875))
+    run2 = _volume(tmp_path, 'run2.nii.gz', shape=(12, 16, 16), zooms=(1.0, 1.0, 1.0))
+    proc, product, msgs = run_app(tmp_path, {'t1': [run1, run2]}, env)
+    assert proc.returncode == 1
+    assert 'Traceback' not in proc.stderr
+    errors = messages(msgs, 'error')
+    assert any('do not all have the same matrix size and voxel size' in m for m in errors), errors
+    detail = next(m for m in errors if 'do not all have the same' in m)
+    # the message names every volume with its own matrix and voxel size (exact, not rounded)
+    assert 'run1.nii.gz: matrix 12 x 16 x 16, voxel size 0.9 x 0.875 x 0.875 mm' in detail
+    assert 'run2.nii.gz: matrix 12 x 16 x 16, voxel size 1 x 1 x 1 mm' in detail
+    assert any('does not resample or repair' in m and 'converted to NIfTI' in m for m in errors)
+    # refused before recon-all was involved at all
+    assert not (tmp_path / 'out_dir' / 'output').exists()
+    assert not (tmp_path / 'out_report' / 'report.html').exists()
+    assert not any('volumes given' in m for m in messages(msgs, 'info'))
+
+
+def test_volumes_with_different_matrix_sizes_are_refused(tmp_path, env):
+    run1 = _volume(tmp_path, 'run1.nii.gz', shape=(16, 16, 16))
+    run2 = _volume(tmp_path, 'run2.nii.gz', shape=(16, 16, 20))
+    proc, _, msgs = run_app(tmp_path, {'t1': [run1, run2]}, env)
+    assert proc.returncode == 1
+    detail = next(m for m in messages(msgs, 'error') if 'do not all have the same' in m)
+    assert 'matrix 16 x 16 x 16' in detail and 'matrix 16 x 16 x 20' in detail
+    assert not (tmp_path / 'out_dir' / 'output').exists()
+
+
+def test_a_third_volume_on_another_grid_is_caught(tmp_path, env, t1_runs):
+    odd = _volume(tmp_path, 'odd.nii.gz', zooms=(1.0, 1.0, 1.2))
+    proc, _, msgs = run_app(tmp_path, {'t1': t1_runs[:2] + [odd]}, env)
+    assert proc.returncode == 1
+    assert any('odd.nii.gz' in m and 'do not all have the same' in m for m in messages(msgs, 'error'))
+
+
+def test_rounding_noise_in_voxel_size_is_accepted(tmp_path, env):
+    run1 = _volume(tmp_path, 'run1.nii.gz', zooms=(1.0, 1.0, 1.0))
+    run2 = _volume(tmp_path, 'run2.nii.gz', zooms=(1.0004, 0.9996, 1.0))
+    proc, _, msgs = run_app(tmp_path, {'t1': [run1, run2]}, env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    (warning,) = messages(msgs, 'warning')
-    assert 'odd.nii.gz' in warning and 'sub-01_run-02_T1w' not in warning and 'MotionCor' in warning
+    assert not messages(msgs, 'error')
 
 
-def test_resolution_advice_uses_the_whole_set(tmp_path, env, t1):
-    wide = tmp_path / 'wide.nii.gz'
-    nib.save(nib.Nifti1Image(np.zeros((8, 8, 8), dtype=np.float32), np.diag([0.8, 0.8, 40.0, 1])), str(wide))
-    proc, _, msgs = run_app(tmp_path, {'t1': [t1, str(wide)]}, env)
+def test_resolution_and_fov_advice_with_several_volumes(tmp_path, env):
+    runs = [_volume(tmp_path, f'wide{i}.nii.gz', shape=(8, 8, 8), zooms=(0.8, 0.8, 40.0)) for i in (1, 2)]
+    proc, _, msgs = run_app(tmp_path, {'t1': runs}, env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert any('finer than 1 mm' in m for m in messages(msgs, 'info'))
     assert any('exceeds 256 mm' in m for m in messages(msgs, 'warning'))
