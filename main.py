@@ -51,7 +51,6 @@ import matplotlib.pyplot as plt
 # Import shared utilities
 from brainlife_utils import (
     load_config,
-    require_config_keys,
     setup_matplotlib_backend,
     ensure_output_dirs,
     create_product_json,
@@ -86,9 +85,10 @@ product_items = []
 
 
 def _fail(*messages):
-    """Record each message as an error item in product.json and exit cleanly."""
+    """Record each message as an error item in product.json, print it to stderr (the job's
+    .err file, where a failure is looked for) and exit with status 1."""
     for message in messages:
-        print(f"ERROR: {message}", flush=True)
+        print(f"ERROR: {message}", file=sys.stderr, flush=True)
         add_info_to_product(product_items, message, 'error')
     create_product_json(product_items)
     sys.exit(1)
@@ -128,7 +128,9 @@ ensure_output_dirs('out_dir', 'out_figs', 'out_report')
 
 # Load configuration
 config = load_config()
-require_config_keys(config, ['t1'])
+# Not require_config_keys(): it only writes product.json and exits without saying anything on stderr.
+if config.get('t1') is None:
+    _fail("Missing required config parameter(s): t1")
 
 # --- Validate parameters -------------------------------------------------------
 hires = _config_bool('hires')

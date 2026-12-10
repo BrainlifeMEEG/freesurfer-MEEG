@@ -57,6 +57,13 @@ def run_app(tmp_path, cfg, env):
                           cwd=tmp_path, capture_output=True, text=True, env=env)
     product = json.loads((tmp_path / 'product.json').read_text())['brainlife']
     msgs = [(i['type'], i['msg']) for i in product if 'msg' in i]
+    if proc.returncode != 0:
+        # a failure must be readable in the job's stderr (.err), not only in product.json
+        errors = [m for t, m in msgs if t == 'error']
+        assert errors, 'exit code %d without an error item in product.json' % proc.returncode
+        for message in errors:
+            assert f"ERROR: {message}" in proc.stderr, (message, proc.stderr)
+            assert f"ERROR: {message}" not in proc.stdout
     return proc, product, msgs
 
 
