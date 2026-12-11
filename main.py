@@ -21,7 +21,7 @@ Inputs:
 Outputs:
     - out_dir/output/: the FreeSurfer subject directory (datatype neuro/freesurfer)
     - out_figs/{coronal,axial,sagittal}.png: white and pial surfaces on the T1
-    - out_report/report.html: MNE Report with parameters, QC figures and log excerpt
+    - out_report/index.html: MNE Report with parameters, QC figures and log excerpt
     - product.json: input summary, warnings, timing and the QC figures
 """
 
@@ -405,7 +405,7 @@ embedded = 0
 for orientation, figure_path in qc_figures:
     embedded += os.path.getsize(figure_path) * 4 // 3
     if embedded > MAX_FIGURES_BASE64:
-        add_info_to_product(product_items, "Further QC figures are in out_figs/ and out_report/report.html "
+        add_info_to_product(product_items, "Further QC figures are in out_figs/ and out_report/index.html "
                             "(product.json size limit).", 'info')
         break
     add_image_to_product(product_items, f"White and pial surfaces on the T1 ({orientation})",
@@ -429,9 +429,14 @@ try:
         report.add_image(figure_path, title=f"White and pial surfaces ({orientation})",
                          caption='Surfaces from recon-all drawn on the T1; check that they follow '
                                  'the grey/white and pial boundaries.')
-    report.add_html(f"<pre>{html.escape(chr(10).join(_tail(LOG_PATH, 30)))}</pre>",
+    log_excerpt = '\n'.join(_tail(LOG_PATH, 30))
+    report.add_html(f'<pre>{html.escape(log_excerpt)}</pre>'
+                    '<a href="html/recon-all-tail.txt">Download log excerpt</a>',
                     title='End of scripts/recon-all.log')
-    report.save(os.path.join('out_report', 'report.html'), overwrite=True, open_browser=False)
+    report.save(os.path.join('out_report', 'index.html'), overwrite=True, open_browser=False)
+    ensure_output_dirs(os.path.join('out_report', 'html'))
+    with open(os.path.join('out_report', 'html', 'recon-all-tail.txt'), 'w', encoding='utf-8') as log_file:
+        log_file.write(log_excerpt + '\n')
 except Exception as exc:
     add_info_to_product(product_items, f"The HTML report could not be generated: {exc}", 'warning')
 

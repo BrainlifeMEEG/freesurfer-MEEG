@@ -99,7 +99,11 @@ def test_qc_figures_and_report(tmp_path, env, t1):
     for orientation in ('coronal', 'axial', 'sagittal'):
         assert (tmp_path / 'out_figs' / f'{orientation}.png').stat().st_size > 1000
     assert sum(1 for item in product if item['type'] == 'image/png') == 3
-    assert (tmp_path / 'out_report' / 'report.html').stat().st_size > 1000
+    report_dir = tmp_path / 'out_report'
+    report = (report_dir / 'index.html').read_text()
+    assert 'Parameters' in report
+    assert 'href="html/recon-all-tail.txt"' in report
+    assert 'finished without error' in (report_dir / 'html' / 'recon-all-tail.txt').read_text()
     assert os.path.getsize(tmp_path / 'product.json') < 1_000_000
 
 
@@ -247,7 +251,7 @@ def test_several_t1_volumes_are_all_passed_in_order(tmp_path, env, t1_runs):
     assert all(any(f'T1 {i} of 3 ({os.path.basename(p)})' in m for m in info)
                for i, p in enumerate(t1_runs, start=1))
     assert not messages(msgs, 'warning'), messages(msgs, 'warning')
-    report = (tmp_path / 'out_report' / 'report.html').read_text()
+    report = (tmp_path / 'out_report' / 'index.html').read_text()
     assert all(os.path.basename(p) in report for p in t1_runs)
 
 
@@ -317,7 +321,7 @@ def test_volumes_with_different_voxel_sizes_are_refused(tmp_path, env):
     assert any('does not resample or repair' in m and 'converted to NIfTI' in m for m in errors)
     # refused before recon-all was involved at all
     assert not (tmp_path / 'out_dir' / 'output').exists()
-    assert not (tmp_path / 'out_report' / 'report.html').exists()
+    assert not (tmp_path / 'out_report' / 'index.html').exists()
     assert not any('volumes given' in m for m in messages(msgs, 'info'))
 
 
