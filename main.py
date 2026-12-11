@@ -51,6 +51,7 @@ import matplotlib.pyplot as plt
 # Import shared utilities
 from brainlife_utils import (
     load_config,
+    require_config_keys,
     setup_matplotlib_backend,
     ensure_output_dirs,
     create_product_json,
@@ -128,9 +129,7 @@ ensure_output_dirs('out_dir', 'out_figs', 'out_report')
 
 # Load configuration
 config = load_config()
-# Not require_config_keys(): it only writes product.json and exits without saying anything on stderr.
-if config.get('t1') is None:
-    _fail("Missing required config parameter(s): t1")
+require_config_keys(config, ['t1'])
 
 # --- Validate parameters -------------------------------------------------------
 hires = _config_bool('hires')
