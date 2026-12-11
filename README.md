@@ -39,7 +39,7 @@ Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`)
 |---|---|---|
 | `out_dir` | `neuro/freesurfer` | FreeSurfer subject directory `out_dir/output/` (`mri/`, `surf/`, `label/`, `stats/`, `scripts/`, ...). |
 | `out_figs` | `generic/image/png` | White and pial surfaces on the T1 (`coronal.png`, `axial.png`, `sagittal.png`). |
-| `out_report` | `report/html` | MNE Report with the parameters, the figures and the end of `scripts/recon-all.log` (`report.html`). |
+| `out_report` | `report/html` | MNE Report with the parameters, the figures and the end of `scripts/recon-all.log` (`index.html`). |
 
 <details>
 <summary><b>Parameters</b> (5)</summary>
@@ -64,7 +64,7 @@ Runs FreeSurfer's cortical reconstruction (`recon-all -all -parallel -openmp N`)
 2. Select the input `t1`: one or more `neuro/anat/t1w` datasets from your project. To build the head model from repeated runs of the same T1-weighted sequence, select them all; `recon-all` registers and averages them into one subject.
 3. Keep the defaults, unless the notes under Configuration Parameters apply to your image (`hires`, `notal_check`, `cw256`).
 4. Press **Execute**. `recon-all` takes several hours; follow it in the task log, where the `#@#` lines name the step being run.
-5. The FreeSurfer subject directory (`out_dir/output`, datatype `neuro/freesurfer`), the three figures and the HTML report (`report.html`) are saved to your project. Open the figures and check that the green contours follow the grey/white and pial boundaries.
+5. The FreeSurfer subject directory (`out_dir/output`, datatype `neuro/freesurfer`), the three figures and the HTML report (`index.html`) are saved to your project. Open the figures and check that the green contours follow the grey/white and pial boundaries.
 6. Use the `neuro/freesurfer` dataset as the `freesurfer` input of `make-bem`, `coreg`, `source-space` and the other source-modelling apps.
 
 ### Locally
@@ -137,7 +137,7 @@ python3 -m pytest tests
 - **Resuming**: if the working directory already holds an unfinished `out_dir/output` (an interrupted run) in which every T1 volume was imported, `recon-all` continues from where it stopped (leftover `IsRunning.*` lock files are removed first); if the import itself was interrupted, or the number of inputs differs, it starts again from the inputs. If the run had already finished, `recon-all` is skipped and only the checks and figures are redone. A job killed by its time limit normally restarts in a fresh directory.
 - **Checks after the run**: `recon-all` must report "finished without error", and `mri/{orig,T1,brain,brainmask,aseg,aparc+aseg}.mgz`, `mri/transforms/talairach.xfm`, `surf/{lh,rh}.{white,pial,inflated,sphere,sphere.reg}` and `label/{lh,rh}.aparc.annot` must exist and be non-empty; `surf/{lh,rh}.white` and `mri/T1.mgz` are also read back. A missing file ends the app with an error in `product.json`.
 - **Failures**: every error is written both to the job's error log (`.err`, standard error) and to `product.json`. The error gives the exit code, the `recon-all` step that was running, hints for the usual causes (memory, Talairach check, license, field of view) and the last lines of output.
-- **Figures**: `mne.viz.plot_bem` draws the white and pial surfaces on 12 evenly spaced slices per orientation. They are embedded in `product.json` up to a size limit; all of them are always in `out_figs/` and `out_report/report.html`.
+- **Figures**: `mne.viz.plot_bem` draws the white and pial surfaces on 12 evenly spaced slices per orientation. They are embedded in `product.json` up to a size limit; all of them are always in `out_figs/` and `out_report/index.html`.
 - **Output size**: a complete subject directory is a few hundred MB.
 
 ## Limitations
