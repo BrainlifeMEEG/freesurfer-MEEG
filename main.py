@@ -89,7 +89,6 @@ def _fail(*messages):
     """Record each message as an error item in product.json, print it to stderr (the job's
     .err file, where a failure is looked for) and exit with status 1."""
     for message in messages:
-        print(f"ERROR: {message}", file=sys.stderr, flush=True)
         add_info_to_product(product_items, message, 'error')
     create_product_json(product_items)
     sys.exit(1)
